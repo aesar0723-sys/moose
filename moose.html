@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moose — 从第一性原理构建实时 Agent Harness</title>
+
+  <!-- 字体：Inter + Noto Sans SC + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '"Noto Sans SC"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+          },
+          colors: {
+            canvas: '#0b0e14',
+            sidebar: '#0f131a',
+            surface: '#141923',
+            surfaceHover: '#1b2230',
+            line: '#232a3b',
+            ink: '#e2e8f0',
+            muted: '#8b95a5',
+            accent: '#38bdf8',
+            done: '#4ade80',
+            warn: '#fbbf24',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* 自定义滚动条与发光状态点 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0e14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #232a3b;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    .dot-wip {
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+      animation: pulse-glow 2s infinite ease-in-out;
+    }
+
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 6px rgba(56, 189, 248, 0.65); }
+      50% { box-shadow: 0 0 12px rgba(56, 189, 248, 1); }
+    }
+
+    /* 侧边栏激活态 */
+    .nav-link.active {
+      background-color: rgba(56, 189, 248, 0.12);
+      color: #38bdf8;
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-ink font-sans antialiased leading-relaxed selection:bg-accent/20 selection:text-accent">
+
+  <!-- 移动端顶部导航栏 -->
+  <header class="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 bg-sidebar/95 backdrop-blur border-b border-line">
+    <div class="flex items-center gap-2.5">
+      <span class="w-2.5 h-2.5 rounded-full bg-accent dot-wip"></span>
+      <span class="font-bold text-white tracking-tight text-base">Moose Harness</span>
+    </div>
+    <button
+      id="mobile-menu-btn"
+      type="button"
+      aria-label="打开目录"
+      class="p-2 rounded-lg text-muted hover:text-white hover:bg-surfaceHover transition-colors"
+    >
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+      </svg>
+    </button>
+  </header>
+
+  <!-- 移动端遮罩 -->
+  <div id="mobile-overlay" class="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs hidden lg:hidden"></div>
+
+  <!-- 左侧固定目录侧边栏 -->
+  <aside
+    id="sidebar"
+    class="fixed top-0 bottom-0 left-0 z-50 w-[280px] bg-sidebar border-r border-line flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out"
+  >
+    <!-- 顶部品牌与进度 -->
+    <div class="p-6 pb-4 border-b border-line flex items-start justify-between">
+      <div>
+        <div class="text-lg font-bold text-white tracking-tight">Moose Harness</div>
+        <div class="text-xs text-muted mt-1">从第一性原理构建实时 Rust Agent</div>
+      </div>
+      <button
+        id="mobile-close-btn"
+        type="button"
+        aria-label="关闭目录"
+        class="lg:hidden p-1.5 rounded-md text-muted hover:text-white hover:bg-surfaceHover"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 进度条 -->
+    <div class="px-6 py-3 border-b border-line/60 bg-canvas/30">
+      <div class="flex items-center justify-between text-[11px] text-muted mb-1.5">
+        <span>P1 架构进度</span>
+        <span class="font-mono text-accent">2 / 8</span>
+      </div>
+      <div class="w-full h-1.5 bg-surface rounded-full overflow-hidden">
+        <div class="h-full bg-gradient-to-r from-done to-accent rounded-full" style="width: 30%"></div>
+      </div>
+    </div>
+
+    <!-- 分组目录 -->
+    <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <!-- 分组 1: Architecture -->
+      <div>
+        <div class="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted/80">
+          Architecture
+        </div>
+        <div class="space-y-0.5">
+          <a href="#prologue" class="nav-link active flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Prologue — 打开黑盒</span>
+            <span class="w-2 h-2 rounded-full bg-done shrink-0" title="已完成"></span>
+          </a>
+          <a href="#ch1" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.1 — 克制的起点</span>
+            <span class="w-2 h-2 rounded-full bg-done shrink-0" title="已完成"></span>
+          </a>
+        </div>
+      </div>
+
+      <!-- 分组 2: Phase 1 · Core Loop -->
+      <div>
+        <div class="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted/80">
+          Phase 1 · Core Loop
+        </div>
+        <div class="space-y-0.5">
+          <a href="#ch2" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.2 — P1.1 数据即状态</span>
+            <span class="w-2 h-2 rounded-full bg-accent dot-wip shrink-0" title="进行中"></span>
+          </a>
+          <a href="#ch3" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.3 — P1.2 流式与 SSE</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="待开始"></span>
+          </a>
+          <a href="#ch4" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.4 — P1.3 工具协议</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="待开始"></span>
+          </a>
+          <a href="#ch5" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.5 — P1.4 无挂起状态机</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="待开始"></span>
+          </a>
+          <a href="#ch6" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.6 — P1.5 事件网关与抢话</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="待开始"></span>
+          </a>
+          <a href="#ch7" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Ch.7 — P1.6 人设与冷场心跳</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="待开始"></span>
+          </a>
+        </div>
+      </div>
+
+      <!-- 分组 3: Future -->
+      <div>
+        <div class="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted/80">
+          Future
+        </div>
+        <div class="space-y-0.5">
+          <a href="#epilogue" class="nav-link flex items-center justify-between px-3 py-2 rounded-lg text-sm text-muted hover:text-white hover:bg-surfaceHover transition-colors">
+            <span class="truncate pr-2">Epilogue — 迈向 P2 / P3</span>
+            <span class="w-2 h-2 rounded-full bg-line shrink-0" title="演进路线"></span>
+          </a>
+        </div>
+      </div>
+    </nav>
+
+    <!-- 侧边栏底部图例 -->
+    <div class="px-5 py-3.5 border-t border-line text-[11px] text-muted flex items-center justify-between">
+      <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-done"></span>已完成</span>
+      <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-accent"></span>进行中</span>
+      <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-line"></span>待开始</span>
+    </div>
+  </aside>
+
+  <!-- 主内容区 -->
+  <main class="lg:ml-[280px] min-h-screen">
+    <div class="max-w-[860px] mx-auto px-5 sm:px-8 lg:px-14 py-10 lg:py-16 space-y-20">
+
+      <!-- =========================================================
+           Prologue — 打开黑盒
+           ========================================================= -->
+      <section id="prologue" class="scroll-mt-20 pb-16 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-done/10 text-done border border-done/20 mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-done"></span>
+          已完成 · 架构定型
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-bold text-white tracking-tight leading-tight mb-5">
+          Prologue — 打开黑盒
+        </h1>
+
+        <div class="space-y-4 text-[15.5px] text-ink/90 leading-8">
+          <p>
+            如今构建一个“AI 聊天框”已经变得极其容易，但真正理解一个<strong class="text-white font-semibold">活着的 Agent</strong> 却越来越难。大多数教程只教你发送一个 HTTP 请求、等待字符串返回、打印到屏幕——这种一问一答的交互，本质上只是一个被动的文本补全器。
+          </p>
+          <p>
+            像 Neuro-sama 那样具有“活人感”的 AI，从来不是靠一段神奇的 Prompt 变出来的。剥开 Live2D 皮套和语音合成（TTS）的外壳，其内核是一台<strong class="text-white font-semibold">长驻运行、事件驱动、可随时被打断、具备自主行动能力的系统级运行时（Agent Harness）</strong>。在 <code class="font-mono text-[13px] px-1.5 py-0.5 rounded bg-surface border border-line text-accent">moose</code> 中，我们拒绝庞大的黑盒框架，用 Rust 从第一性原理亲手搭出这台机器。
+          </p>
+        </div>
+
+        <h3 class="text-lg font-semibold text-white mt-9 mb-4">三次关键架构推演（Design Review）</h3>
+
+        <!-- 响应式表格 -->
+        <div class="overflow-x-auto rounded-xl border border-line bg-surface">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-sidebar/80 border-b border-line text-white">
+                <th class="py-3.5 px-4 font-semibold whitespace-nowrap">设计维度</th>
+                <th class="py-3.5 px-4 font-semibold">初始直觉</th>
+                <th class="py-3.5 px-4 font-semibold">最终拍板</th>
+                <th class="py-3.5 px-4 font-semibold">核心原因</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line text-ink/90">
+              <tr class="hover:bg-surfaceHover/50 transition-colors">
+                <td class="py-3.5 px-4 font-semibold text-white whitespace-nowrap">事件调度</td>
+                <td class="py-3.5 px-4 text-muted">固定周期轮询（10s → 1s Tick）</td>
+                <td class="py-3.5 px-4 text-accent font-medium">事件驱动（<code class="font-mono text-xs">tokio::select!</code>）+ 500ms 防抖合并</td>
+                <td class="py-3.5 px-4">轮询会引入人为响应延迟，且把用户输入、工具回调与冷场心跳的不同优先级混为一谈。</td>
+              </tr>
+              <tr class="hover:bg-surfaceHover/50 transition-colors">
+                <td class="py-3.5 px-4 font-semibold text-white whitespace-nowrap">并发与抢话</td>
+                <td class="py-3.5 px-4 text-muted">Muse 式快慢双轨并行</td>
+                <td class="py-3.5 px-4 text-accent font-medium">P1 单轨 + <code class="font-mono text-xs">CancellationToken</code> 打断</td>
+                <td class="py-3.5 px-4">双轨上下文同步复杂度高；P1 先用可取消流实现毫秒级打断，半截话标 <code class="font-mono text-xs text-warn">[interrupted]</code> 落盘。</td>
+              </tr>
+              <tr class="hover:bg-surfaceHover/50 transition-colors">
+                <td class="py-3.5 px-4 font-semibold text-white whitespace-nowrap">状态管理</td>
+                <td class="py-3.5 px-4 text-muted">内存 Enum 状态跳转表</td>
+                <td class="py-3.5 px-4 text-accent font-medium">Goose 式“对话即状态”</td>
+                <td class="py-3.5 px-4">不维护脆弱的外部状态跳转表；内层循环只盯 <code class="font-mono text-xs">Conversation</code>，随时可恢复、极易测试。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 核心双层架构 Callout -->
+        <div class="mt-7 rounded-xl bg-surface border border-line border-l-4 border-l-accent p-5 sm:p-6">
+          <div class="flex items-center gap-2 text-sm font-bold text-white mb-2.5">
+            <svg class="w-4 h-4 text-accent shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            核心双层架构（Two-Layer Harness）
+          </div>
+          <div class="space-y-2.5 text-sm text-ink/90 leading-7">
+            <p>
+              <strong class="text-white">外层（Event Gateway）</strong>：基于 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-canvas border border-line text-accent">tokio::select!</code>，掌管时间、输入防抖合并、优先级过滤、冷场心跳与打断信号。
+            </p>
+            <p>
+              <strong class="text-white">内层（State Machine）</strong>：基于 Goose 思想，只管盯着 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-canvas border border-line text-accent">Conversation</code>，按条件循环驱动 LLM 流式生成与工具执行。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           Chapter 1 — 克制的起点
+           ========================================================= -->
+      <section id="ch1" class="scroll-mt-20 pb-16 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-done/10 text-done border border-done/20 mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-done"></span>
+          已完成 · 范围界定
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight mb-4">
+          Chapter 1 — 克制的起点：从 4 个 Crate 到 5 个文件
+        </h2>
+        <p class="text-[15.5px] text-ink/90 leading-8 mb-6">
+          长工程最容易死在第一天——死于过度设计。在 P1 阶段强行拆分 4 个 Crate 的 Cargo Workspace，只会把宝贵的精力消耗在跨包依赖和可见性修饰上。因此，P1 将最小可运行闭环压缩进单个二进制包的 <strong class="text-white">5 个核心文件</strong>，等 P2 需要多端入口（如 Tauri 或独立 TTS 服务）时再零痛感拆包。
+        </p>
+
+        <!-- 带复制按钮的代码块 -->
+        <div class="rounded-xl border border-line bg-[#090c10] overflow-hidden my-6">
+          <div class="flex items-center justify-between px-4 py-2.5 bg-surface/80 border-b border-line">
+            <span class="font-mono text-xs text-muted">Project Tree · P1</span>
+            <button
+              type="button"
+              onclick="copyCode(this)"
+              class="copy-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-muted hover:text-white hover:bg-surfaceHover transition-colors"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span>复制</span>
+            </button>
+          </div>
+          <pre class="p-4 sm:p-5 overflow-x-auto font-mono text-[13px] leading-6 text-ink"><code>moose/
+├── Cargo.toml      # 极简依赖：tokio, reqwest, serde, eventsource-stream
+├── .env            # 隔离 API Key（已加入 .gitignore 防泄露）
+├── notes.html      # 架构设计笔记（本文件）
+└── src/
+    ├── main.rs     # 外层：异步 stdin、事件网关、防抖合并与打断调度
+    ├── model.rs    # 基石：Event、Role、ToolCall、Message、Conversation
+    ├── llm.rs      # 通道：OpenAI 兼容协议与 SSE 字节流解析
+    ├── tools.rs    # 手脚：Tool Trait 与内置测试工具
+    └── agent.rs    # 内层：Goose 式无挂起状态机主循环</code></pre>
+        </div>
+
+        <h3 class="text-base font-semibold text-white mt-7 mb-3">本章已完成事项</h3>
+        <ul class="space-y-2.5 text-sm text-ink/90">
+          <li class="flex items-start gap-2.5">
+            <span class="text-done mt-0.5">✓</span>
+            <span>使用 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-accent">cargo new moose</code> 初始化本地工程，并将 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-accent">.env</code> 加入 <code class="font-mono text-xs">.gitignore</code> 隔离敏感密钥。</span>
+          </li>
+          <li class="flex items-start gap-2.5">
+            <span class="text-done mt-0.5">✓</span>
+            <span>排查并解决最小化 Linux 环境下 Git 缺少 <code class="font-mono text-xs">less</code> 分页器的问题。</span>
+          </li>
+          <li class="flex items-start gap-2.5">
+            <span class="text-done mt-0.5">✓</span>
+            <span>通过 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-accent">git pull --rebase origin main</code> 理顺远程初始提交，完成 GitHub <code class="font-mono text-xs">main</code> 分支绑定。</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- =========================================================
+           Chapter 2 — P1.1 数据即状态
+           ========================================================= -->
+      <section id="ch2" class="scroll-mt-20 pb-16 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-accent/15 text-accent border border-accent/30 mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-accent dot-wip"></span>
+          进行中 · P1.1
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight mb-4">
+          Chapter 2 — P1.1 数据即状态（Data as State）
+        </h2>
+        <p class="text-[15.5px] text-ink/90 leading-8 mb-6">
+          在 Rust 里，数据结构与所有权边界画准了，一半的并发与协议 Bug 就已经被编译器扼杀在摇篮里。在写下第一行网络或异步代码之前，我们通过 <code class="font-mono text-[13px] px-1.5 py-0.5 rounded bg-surface border border-line text-accent">src/model.rs</code> 确立系统的三个核心不变量（Invariants）：
+        </p>
+
+        <div class="grid gap-4 my-6">
+          <!-- 不变量 1 -->
+          <div class="rounded-xl bg-surface border border-line p-5">
+            <div class="text-sm font-semibold text-white mb-1.5 flex items-center gap-2">
+              <span class="font-mono text-xs px-2 py-0.5 rounded bg-accent/15 text-accent">01</span>
+              事件优先级不变量
+            </div>
+            <p class="text-sm text-ink/90 leading-7">
+              <code class="font-mono text-xs text-accent">Event::UserInput</code> 的优先级永远高于 <code class="font-mono text-xs text-muted">Event::IdleTick</code>。在 500ms 防抖窗口内，只要高优先级用户输入到达，合并器必须直接丢弃低优先级的冷场心跳，绝不让两者混拼。
+            </p>
+          </div>
+
+          <!-- 不变量 2 -->
+          <div class="rounded-xl bg-surface border border-line p-5">
+            <div class="text-sm font-semibold text-white mb-1.5 flex items-center gap-2">
+              <span class="font-mono text-xs px-2 py-0.5 rounded bg-accent/15 text-accent">02</span>
+              协议对齐不变量
+            </div>
+            <p class="text-sm text-ink/90 leading-7">
+              <code class="font-mono text-xs text-accent">Message</code> 严格对齐 OpenAI 兼容协议：
+            </p>
+            <ul class="mt-2 space-y-1.5 text-sm text-ink/85 list-disc list-inside">
+              <li><code class="font-mono text-xs text-warn">content</code> 必须为 <code class="font-mono text-xs text-accent">Option&lt;String&gt;</code> —— 当模型仅调用工具而不说话时，协议返回 <code class="font-mono text-xs">null</code>。</li>
+              <li>所有可选字段必须标注 <code class="font-mono text-xs text-accent">#[serde(skip_serializing_if = "Option::is_none")]</code>，避免向 API 发送多余的 <code class="font-mono text-xs">null</code> 导致 400 报错。</li>
+              <li>JSON 中的 <code class="font-mono text-xs">"type"</code> 是 Rust 关键字，需通过 <code class="font-mono text-xs text-accent">#[serde(rename = "type")]</code> 映射。</li>
+            </ul>
+          </div>
+
+          <!-- 不变量 3 -->
+          <div class="rounded-xl bg-surface border border-line p-5">
+            <div class="text-sm font-semibold text-white mb-1.5 flex items-center gap-2">
+              <span class="font-mono text-xs px-2 py-0.5 rounded bg-accent/15 text-accent">03</span>
+              单一事实来源（SSOT）
+            </div>
+            <p class="text-sm text-ink/90 leading-7">
+              <code class="font-mono text-xs text-accent">Conversation</code> 封装内部私有的 <code class="font-mono text-xs">Vec&lt;Message&gt;</code>，对外仅暴露受控的读写接口，作为内层状态机每一轮决策的唯一依据。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           Chapter 3 — P1.2 穿透网络边界
+           ========================================================= -->
+      <section id="ch3" class="scroll-mt-20 pb-14 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-surface text-muted border border-line mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-muted/60"></span>
+          待开始 · P1.2
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-3">
+          Chapter 3 — P1.2 穿透网络边界：流式响应与 SSE 解析
+        </h2>
+        <p class="text-[15px] text-muted leading-8">
+          剥开重型 SDK 的黑盒，直接基于 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">reqwest</code> 与 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">eventsource-stream</code> 手写 OpenAI 兼容协议的流式客户端，将原始 HTTP Server-Sent Events 字节流实时解析为强类型的 <code class="font-mono text-xs text-ink">TextDelta</code> 与 <code class="font-mono text-xs text-ink">ToolCallDelta</code>，实现终端打字机效果。
+        </p>
+      </section>
+
+      <!-- =========================================================
+           Chapter 4 — P1.3 赋予手脚
+           ========================================================= -->
+      <section id="ch4" class="scroll-mt-20 pb-14 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-surface text-muted border border-line mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-muted/60"></span>
+          待开始 · P1.3
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-3">
+          Chapter 4 — P1.3 赋予手脚：工具协议与执行器
+        </h2>
+        <p class="text-[15px] text-muted leading-8">
+          设计极简的 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">Tool</code> Trait（暴露名称、JSON Schema 参数定义与异步 <code class="font-mono text-xs text-ink">execute</code> 方法），实现第一个内置工具 <code class="font-mono text-xs text-ink">get_current_time</code>，跑通 Schema 导出与函数名路由。
+        </p>
+      </section>
+
+      <!-- =========================================================
+           Chapter 5 — P1.4 无挂起状态机
+           ========================================================= -->
+      <section id="ch5" class="scroll-mt-20 pb-14 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-surface text-muted border border-line mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-muted/60"></span>
+          待开始 · P1.4
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-3">
+          Chapter 5 — P1.4 无挂起状态机：主循环与可打断机制
+        </h2>
+        <p class="text-[15px] text-muted leading-8">
+          实现 Goose 式状态机主循环（读取 <code class="font-mono text-xs text-ink">Conversation</code> → 调 LLM → 执行工具并追加结果 → 再次循环），并将 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">CancellationToken</code> 注入流式读取。一旦外部触发打断，立即终止网络流并将已说出口的半截话附带 <code class="font-mono text-xs text-warn">[interrupted]</code> 标记存入历史。
+        </p>
+      </section>
+
+      <!-- =========================================================
+           Chapter 6 — P1.5 时间的艺术
+           ========================================================= -->
+      <section id="ch6" class="scroll-mt-20 pb-14 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-surface text-muted border border-line mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-muted/60"></span>
+          待开始 · P1.5
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-3">
+          Chapter 6 — P1.5 时间的艺术：事件网关、防抖与抢话
+        </h2>
+        <p class="text-[15px] text-muted leading-8">
+          使用 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">tokio::select!</code> 与 <code class="font-mono text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-ink">mpsc</code> 通道接管终端异步输入，构建 500ms 防抖合并器，打通“AI 正在吐字时直接打字抢话、瞬间打断并无缝切换话题”的实时交互链路。
+        </p>
+      </section>
+
+      <!-- =========================================================
+           Chapter 7 — P1.6 注入灵魂
+           ========================================================= -->
+      <section id="ch7" class="scroll-mt-20 pb-14 border-b border-line">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-surface text-muted border border-line mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-muted/60"></span>
+          待开始 · P1.6
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-3">
+          Chapter 7 — P1.6 注入灵魂：人设与冷场心跳
+        </h2>
+        <p class="text-[15px] text-muted leading-8">
+          注入精简、高信息密度的角色人设 Prompt（避免冗长规则导致人设漂移），并在外层事件网关接入 <code class="font-mono text-xs text-ink">IdleTick</code> 定时器（如 30 秒无交互自动触发），让她在冷场时主动开口打破沉默。
+        </p>
+      </section>
+
+      <!-- =========================================================
+           Epilogue — 迈向 P2 与 P3
+           ========================================================= -->
+      <section id="epilogue" class="scroll-mt-20 pb-10">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide bg-warn/10 text-warn border border-warn/25 mb-4">
+          演进路线 · Roadmap
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-tight mb-5">
+          Epilogue — 迈向 P2 与 P3
+        </h2>
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div class="rounded-xl bg-surface border border-line p-5">
+            <div class="text-sm font-bold text-white mb-2">P2 · 记忆与解耦</div>
+            <p class="text-sm text-muted leading-7">
+              顺理成章地拆分为 Cargo Workspace；引入 <code class="font-mono text-xs text-ink">rusqlite</code> 实现长期记忆存储；将内层循环重构为可插拔的 <code class="font-mono text-xs text-ink">Operation</code> 管线（支持上下文自动压缩与后台子任务）。
+            </p>
+          </div>
+          <div class="rounded-xl bg-surface border border-line p-5">
+            <div class="text-sm font-bold text-white mb-2">P3 · 多模态外挂</div>
+            <p class="text-sm text-muted leading-7">
+              保持核心 Harness 零修改，仅替换或扇出输出通道的消费者，即可将 TTS 语音合成、STT 语音识别、桌面感知或 Live2D 皮套作为外部插件无缝接入。
+            </p>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <script>
+    // 1. 移动端侧边栏抽屉控制
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('mobile-overlay');
+    const menuBtn = document.getElementById('mobile-menu-btn');
+    const closeBtn = document.getElementById('mobile-close-btn');
+    const navLinks = document.querySelectorAll('.nav-link');
+
+    function openSidebar() {
+      sidebar.classList.remove('-translate-x-full');
+      overlay.classList.remove('hidden');
+    }
+
+    function closeSidebar() {
+      sidebar.classList.add('-translate-x-full');
+      overlay.classList.add('hidden');
+    }
+
+    if (menuBtn) menuBtn.addEventListener('click', openSidebar);
+    if (closeBtn) closeBtn.addEventListener('click', closeSidebar);
+    if (overlay) overlay.addEventListener('click', closeSidebar);
+
+    // 点击目录链接后在移动端自动收起侧边栏
+    navLinks.forEach(link => {
+      link.addEventListener('click', () => {
+        if (window.innerWidth < 1024) closeSidebar();
+      });
+    });
+
+    // 2. ScrollSpy：滚动时自动高亮左侧目录当前章节
+    const sections = document.querySelectorAll('main section[id]');
+
+    function updateActiveNav() {
+      let currentId = sections[0]?.id || '';
+      const scrollPos = window.scrollY + 140;
+
+      sections.forEach(sec => {
+        if (scrollPos >= sec.offsetTop) {
+          currentId = sec.id;
+        }
+      });
+
+      // 滚动到底部时高亮最后一个章节
+      if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 40) {
+        currentId = sections[sections.length - 1]?.id || currentId;
+      }
+
+      navLinks.forEach(link => {
+        const isMatch = link.getAttribute('href') === '#' + currentId;
+        link.classList.toggle('active', isMatch);
+      });
+    }
+
+    window.addEventListener('scroll', updateActiveNav, { passive: true });
+    window.addEventListener('load', updateActiveNav);
+
+    // 3. 代码块一键复制（兼容 iframe 环境的 execCommand）
+    function copyCode(button) {
+      const codeEl = button.closest('div').nextElementSibling?.querySelector('code');
+      if (!codeEl) return;
+
+      const textArea = document.createElement('textarea');
+      textArea.value = codeEl.textContent;
+      textArea.style.position = 'fixed';
+      textArea.style.opacity = '0';
+      document.body.appendChild(textArea);
+      textArea.select();
+
+      try {
+        document.execCommand('copy');
+        const label = button.querySelector('span');
+        const originalText = label.textContent;
+        label.textContent = '已复制';
+        button.classList.add('text-done');
+        setTimeout(() => {
+          label.textContent = originalText;
+          button.classList.remove('text-done');
+        }, 1600);
+      } catch (err) {
+        console.error('Copy failed:', err);
+      } finally {
+        document.body.removeChild(textArea);
+      }
+    }
+  </script>
+</body>
+</html>
